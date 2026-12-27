@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:cricket_clash/data/repositories/career_repository.dart';
+import 'package:cricket_clash/data/services/ad_service.dart';
 import 'package:cricket_clash/domain/models/cricket_models.dart';
 import 'package:cricket_clash/domain/models/teams_catalog.dart';
+import 'package:cricket_clash/ui/core/ad_banner_bar.dart';
 import 'package:cricket_clash/ui/core/app_theme.dart';
 import 'package:cricket_clash/ui/features/match/views/match_screen.dart';
 import 'toss_screen.dart';
@@ -13,10 +15,12 @@ class MatchSetupScreen extends StatefulWidget {
     super.key,
     required this.mode,
     required this.careerRepository,
+    this.adService,
   });
 
   final GameMode mode;
   final CareerRepository careerRepository;
+  final AdService? adService;
 
   @override
   State<MatchSetupScreen> createState() => _MatchSetupScreenState();
@@ -51,6 +55,7 @@ class _MatchSetupScreenState extends State<MatchSetupScreen> {
             difficulty: _difficulty,
             pitch: _pitch,
             careerRepository: widget.careerRepository,
+            adService: widget.adService,
           ),
         ),
       );
@@ -68,6 +73,7 @@ class _MatchSetupScreenState extends State<MatchSetupScreen> {
             pitch: _pitch,
             playerBatsFirst: true,
             careerRepository: widget.careerRepository,
+            adService: widget.adService,
           ),
         ),
       );
@@ -78,6 +84,9 @@ class _MatchSetupScreenState extends State<MatchSetupScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text(widget.mode.label.toUpperCase())),
+      bottomNavigationBar: widget.adService != null
+          ? AdBannerBar(adService: widget.adService!)
+          : null,
       body: MobileResponsiveShell(
         child: SafeArea(
           child: Column(

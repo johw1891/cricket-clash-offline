@@ -1,8 +1,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Optional network permissions used ONLY for loading Google AdMob commercials when online.
+         All gameplay, teams, DRS, and stats remain 100% offline! -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+
     <application
         android:label="Cricket Clash"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- Google AdMob App ID (currently official TEST App ID).
+             Replace with your real AdMob App ID before Play Store release! -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-3940256099942544~3347511713"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"

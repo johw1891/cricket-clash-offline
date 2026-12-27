@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:cricket_clash/data/repositories/career_repository.dart';
+import 'package:cricket_clash/data/services/ad_service.dart';
 import 'package:cricket_clash/domain/models/cricket_models.dart';
+import 'package:cricket_clash/ui/core/ad_banner_bar.dart';
 import 'package:cricket_clash/ui/core/app_theme.dart';
 import 'package:cricket_clash/ui/features/setup/views/match_setup_screen.dart';
 import 'package:cricket_clash/ui/features/stats/views/settings_screen.dart';
@@ -9,9 +11,14 @@ import 'package:cricket_clash/ui/features/stats/views/stats_screen.dart';
 
 /// Main menu screen for Cricket Clash Offline.
 class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, required this.careerRepository});
+  const HomeScreen({
+    super.key,
+    required this.careerRepository,
+    this.adService,
+  });
 
   final CareerRepository careerRepository;
+  final AdService? adService;
 
   void _openSetup(BuildContext context, GameMode mode) {
     Navigator.of(context).push(
@@ -19,6 +26,7 @@ class HomeScreen extends StatelessWidget {
         builder: (_) => MatchSetupScreen(
           mode: mode,
           careerRepository: careerRepository,
+          adService: adService,
         ),
       ),
     );
@@ -27,6 +35,8 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      bottomNavigationBar:
+          adService != null ? AdBannerBar(adService: adService!) : null,
       body: MobileResponsiveShell(
         child: Container(
           decoration: const BoxDecoration(
@@ -92,6 +102,7 @@ class HomeScreen extends StatelessWidget {
                             MaterialPageRoute<void>(
                               builder: (_) => SettingsScreen(
                                 careerRepository: careerRepository,
+                                adService: adService,
                               ),
                             ),
                           ),
@@ -232,6 +243,7 @@ class HomeScreen extends StatelessWidget {
                               MaterialPageRoute<void>(
                                 builder: (_) => StatsScreen(
                                   careerRepository: careerRepository,
+                                  adService: adService,
                                 ),
                               ),
                             ),
@@ -249,6 +261,7 @@ class HomeScreen extends StatelessWidget {
                               MaterialPageRoute<void>(
                                 builder: (_) => SettingsScreen(
                                   careerRepository: careerRepository,
+                                  adService: adService,
                                 ),
                               ),
                             ),

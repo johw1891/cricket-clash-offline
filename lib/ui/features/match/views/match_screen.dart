@@ -4,6 +4,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:cricket_clash/data/repositories/career_repository.dart';
+import 'package:cricket_clash/data/services/ad_service.dart';
 import 'package:cricket_clash/domain/models/cricket_models.dart';
 import 'package:cricket_clash/ui/core/app_theme.dart';
 import '../view_models/match_view_model.dart';
@@ -24,6 +25,7 @@ class MatchScreen extends StatefulWidget {
     required this.pitch,
     required this.playerBatsFirst,
     required this.careerRepository,
+    this.adService,
   });
 
   final CricketTeam playerTeam;
@@ -34,6 +36,7 @@ class MatchScreen extends StatefulWidget {
   final PitchType pitch;
   final bool playerBatsFirst;
   final CareerRepository careerRepository;
+  final AdService? adService;
 
   @override
   State<MatchScreen> createState() => _MatchScreenState();
@@ -63,6 +66,7 @@ class _MatchScreenState extends State<MatchScreen>
       pitch: widget.pitch,
       playerBatsFirst: widget.playerBatsFirst,
       careerRepository: widget.careerRepository,
+      adService: widget.adService,
     );
     _vm.addListener(_syncTickerState);
     _syncTickerState();

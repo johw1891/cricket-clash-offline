@@ -1,4 +1,5 @@
 import 'package:cricket_clash/data/repositories/career_repository.dart';
+import 'package:cricket_clash/data/services/ad_service.dart';
 import 'package:cricket_clash/data/services/local_storage_service.dart';
 import 'package:cricket_clash/domain/models/cricket_models.dart';
 import 'package:cricket_clash/domain/models/teams_catalog.dart';
@@ -20,6 +21,37 @@ void main() {
     return repo;
   }
 
+  testWidgets('Splash screen displays branding and transitions smoothly to HomeScreen', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repo = await buildRepo();
+    final adService = AdService(enabled: false);
+    await tester.pumpWidget(
+      CricketClashApp(careerRepository: repo, adService: adService),
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+
+    expect(find.text('CRICKET CLASH'), findsOneWidget);
+    expect(find.text('3D • DRS • 100% OFFLINE PLAY'), findsOneWidget);
+    expect(find.text('Loading Stadium...'), findsOneWidget);
+
+    // Advance past splash timer and fade transition
+    await tester.pump(const Duration(milliseconds: 2000));
+    await tester.pumpAndSettle();
+
+    expect(find.text('100% OFFLINE READY'), findsOneWidget);
+    expect(find.byKey(const Key('mode_quick_match')), findsOneWidget);
+
+    // Verify Ad-Free Pass helper
+    expect(adService.isAdFreePassActive, isFalse);
+    adService.grantAdFreePass();
+    expect(adService.isAdFreePassActive, isTrue);
+    expect(adService.adFreeMinutesRemaining, greaterThan(0));
+  });
+
   testWidgets('Home screen renders offline badge and navigates across all menus on mobile viewport', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
@@ -27,7 +59,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final repo = await buildRepo();
-    await tester.pumpWidget(CricketClashApp(careerRepository: repo));
+    await tester.pumpWidget(CricketClashApp(careerRepository: repo, skipSplash: true));
     await tester.pumpAndSettle();
 
     expect(find.text('CRICKET CLASH'), findsOneWidget);
@@ -64,7 +96,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final repo = await buildRepo();
-    await tester.pumpWidget(CricketClashApp(careerRepository: repo));
+    await tester.pumpWidget(CricketClashApp(careerRepository: repo, skipSplash: true));
     await tester.pumpAndSettle();
 
     // Enter Chase Challenge -> Setup -> Start Match

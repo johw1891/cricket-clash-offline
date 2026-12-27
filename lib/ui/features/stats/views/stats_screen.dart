@@ -1,18 +1,27 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:cricket_clash/data/repositories/career_repository.dart';
+import 'package:cricket_clash/data/services/ad_service.dart';
+import 'package:cricket_clash/ui/core/ad_banner_bar.dart';
 import 'package:cricket_clash/ui/core/app_theme.dart';
 
 /// Offline Career Statistics & Recent Match History screen.
 class StatsScreen extends StatelessWidget {
-  const StatsScreen({super.key, required this.careerRepository});
+  const StatsScreen({
+    super.key,
+    required this.careerRepository,
+    this.adService,
+  });
 
   final CareerRepository careerRepository;
+  final AdService? adService;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('CAREER STATS')),
+      bottomNavigationBar:
+          adService != null ? AdBannerBar(adService: adService!) : null,
       body: MobileResponsiveShell(
         child: SafeArea(
           child: ListenableBuilder(

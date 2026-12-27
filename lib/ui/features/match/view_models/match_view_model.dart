@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'package:cricket_clash/data/repositories/career_repository.dart';
+import 'package:cricket_clash/data/services/ad_service.dart';
 import 'package:cricket_clash/domain/engine/cricket_engine.dart';
 import 'package:cricket_clash/domain/models/cricket_models.dart';
 
@@ -33,8 +34,10 @@ class MatchViewModel extends ChangeNotifier {
     required this.pitch,
     required bool playerBatsFirst,
     required CareerRepository careerRepository,
+    AdService? adService,
     CricketEngine? engine,
   })  : _careerRepository = careerRepository, // ignore: prefer_initializing_formals
+        _adService = adService, // ignore: prefer_initializing_formals
         _engine = engine ?? CricketEngine() {
     _initMatch(playerBatsFirst: playerBatsFirst);
   }
@@ -46,6 +49,7 @@ class MatchViewModel extends ChangeNotifier {
   final Difficulty difficulty;
   final PitchType pitch;
   final CareerRepository _careerRepository;
+  final AdService? _adService;
   final CricketEngine _engine;
 
   late InningsState _currentInnings;
@@ -849,6 +853,10 @@ class MatchViewModel extends ChangeNotifier {
 
     _phase = MatchPhase.ballResult;
     _phaseProgress = 0.0;
+    if (event.isBoundaryFour || event.isBoundarySix) {
+      // Smart-capped commercial: only every 4th boundary & respecting 90s cooldown!
+      _adService?.onBoundaryHit();
+    }
     notifyListeners();
   }
 
@@ -880,6 +888,7 @@ class MatchViewModel extends ChangeNotifier {
       _phaseProgress = 0.0;
       _commentary =
           'Innings complete! ${_currentInnings.battingTeam.shortName} posted ${_currentInnings.runs}/${_currentInnings.wickets}.';
+      _adService?.showInterstitialIfAllowed(reason: 'innings_break');
       notifyListeners();
     } else {
       _secondInningsSummary = _currentInnings;
@@ -1023,7 +1032,25 @@ class MatchViewModel extends ChangeNotifier {
         isTie: _isMatchTied,
       );
     }
+    _adService?.showInterstitialIfAllowed(reason: 'match_over');
     notifyListeners();
+  }
+
+  /// Lets the player voluntarily watch a Rewarded Video Ad to earn +1 extra DRS review.
+  Future<bool> watchAdForExtraDrsReview() async {
+    final ads = _adService;
+    if (ads == null) return false;
+    return ads.showRewardedAd(
+      onRewardEarned: () {
+        if (isPlayerBatting) {
+          _battingReviewsLeft++;
+        } else {
+          _bowlingReviewsLeft++;
+        }
+        _commentary = 'REWARD EARNED! +1 Extra 3rd Umpire (DRS) Review added!';
+        notifyListeners();
+      },
+    );
   }
 
   /// Quickly simulates the remainder of the current bowling innings if the player wants to jump back to batting.

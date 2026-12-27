@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:cricket_clash/data/repositories/career_repository.dart';
+import 'package:cricket_clash/data/services/ad_service.dart';
 import 'package:cricket_clash/domain/models/cricket_models.dart';
 import 'package:cricket_clash/ui/core/app_theme.dart';
 import 'package:cricket_clash/ui/features/match/views/match_screen.dart';
@@ -17,6 +18,7 @@ class TossScreen extends StatefulWidget {
     required this.difficulty,
     required this.pitch,
     required this.careerRepository,
+    this.adService,
   });
 
   final CricketTeam playerTeam;
@@ -25,6 +27,7 @@ class TossScreen extends StatefulWidget {
   final Difficulty difficulty;
   final PitchType pitch;
   final CareerRepository careerRepository;
+  final AdService? adService;
 
   @override
   State<TossScreen> createState() => _TossScreenState();
@@ -95,6 +98,7 @@ class _TossScreenState extends State<TossScreen>
           pitch: widget.pitch,
           playerBatsFirst: playerBatsFirst,
           careerRepository: widget.careerRepository,
+          adService: widget.adService,
         ),
       ),
     );
