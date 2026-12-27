@@ -323,4 +323,129 @@ void main() {
       expect(reloadedRepo.stats.matchesPlayed, 0);
     });
   });
+
+  group('Third Umpire (DRS) Review Engine', () {
+    late CricketEngine engine;
+
+    setUp(() {
+      engine = CricketEngine(random: Random(7));
+    });
+
+    test('isReviewableWicket excludes clean bowled and includes LBW, Caught, Run Out, Stumped', () {
+      const delivery = DeliveryPlan(
+        type: DeliveryType.fastStraight,
+        line: 0.0,
+        length: 0.65,
+        speedKmh: 140,
+        accuracy: 0.8,
+      );
+
+      BallEvent makeWicket(DismissalType type) => BallEvent(
+            delivery: delivery,
+            runsOffBat: 0,
+            extraRuns: 0,
+            extraType: ExtraType.none,
+            isWicket: true,
+            dismissalType: type,
+            timingGrade: TimingGrade.miss,
+            commentary: 'out',
+            ballLabel: 'W',
+            batterId: 'b1',
+            bowlerId: 'bw1',
+            isFreeHitBall: false,
+          );
+
+      expect(engine.isReviewableWicket(makeWicket(DismissalType.bowled)), isFalse);
+      expect(engine.isReviewableWicket(makeWicket(DismissalType.lbw)), isTrue);
+      expect(engine.isReviewableWicket(makeWicket(DismissalType.caught)), isTrue);
+      expect(engine.isReviewableWicket(makeWicket(DismissalType.runOut)), isTrue);
+      expect(engine.isReviewableWicket(makeWicket(DismissalType.stumped)), isTrue);
+    });
+
+    test('evaluateDrsReview returns accurate Run Out margin verdict', () {
+      const delivery = DeliveryPlan(
+        type: DeliveryType.fastStraight,
+        line: 0.1,
+        length: 0.55,
+        speedKmh: 138,
+        accuracy: 0.7,
+      );
+      const runOutEvent = BallEvent(
+        delivery: delivery,
+        runsOffBat: 1,
+        extraRuns: 0,
+        extraType: ExtraType.none,
+        isWicket: true,
+        dismissalType: DismissalType.runOut,
+        timingGrade: TimingGrade.good,
+        commentary: 'Run out!',
+        ballLabel: 'W',
+        batterId: 'b1',
+        bowlerId: 'bw1',
+        isFreeHitBall: false,
+      );
+
+      final safeResult = engine.evaluateDrsReview(
+        event: runOutEvent,
+        originalOut: true,
+        runOutMarginNorm: 0.12,
+      );
+      expect(safeResult.type, DrsReviewType.runOut);
+      expect(safeResult.outcome, DrsOutcome.notOutOverturned);
+      expect(safeResult.checks.length, 3);
+
+      final outResult = engine.evaluateDrsReview(
+        event: runOutEvent,
+        originalOut: true,
+        runOutMarginNorm: -0.15,
+      );
+      expect(outResult.outcome, DrsOutcome.outConfirmed);
+    });
+
+    test('evaluateDrsReview generates 3 progressive checks for LBW and Caught UltraEdge', () {
+      const delivery = DeliveryPlan(
+        type: DeliveryType.yorker,
+        line: 0.05,
+        length: 0.75,
+        speedKmh: 142,
+        accuracy: 0.85,
+      );
+      const lbwEvent = BallEvent(
+        delivery: delivery,
+        runsOffBat: 0,
+        extraRuns: 0,
+        extraType: ExtraType.none,
+        isWicket: true,
+        dismissalType: DismissalType.lbw,
+        timingGrade: TimingGrade.miss,
+        commentary: 'LBW!',
+        ballLabel: 'W',
+        batterId: 'b1',
+        bowlerId: 'bw1',
+        isFreeHitBall: false,
+      );
+      const caughtEvent = BallEvent(
+        delivery: delivery,
+        runsOffBat: 0,
+        extraRuns: 0,
+        extraType: ExtraType.none,
+        isWicket: true,
+        dismissalType: DismissalType.caught,
+        timingGrade: TimingGrade.early,
+        commentary: 'Caught!',
+        ballLabel: 'W',
+        batterId: 'b1',
+        bowlerId: 'bw1',
+        isFreeHitBall: false,
+      );
+
+      final lbwDrs = engine.evaluateDrsReview(event: lbwEvent, originalOut: true);
+      expect(lbwDrs.type, DrsReviewType.lbw);
+      expect(lbwDrs.checks.length, 3);
+
+      final caughtDrs = engine.evaluateDrsReview(event: caughtEvent, originalOut: true);
+      expect(caughtDrs.type, DrsReviewType.caught);
+      expect(caughtDrs.checks.length, 3);
+    });
+  });
 }

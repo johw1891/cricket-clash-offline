@@ -20,6 +20,10 @@ class StadiumPainter extends CustomPainter {
     required this.activeDelivery,
     required this.lastEvent,
     required this.hasSwung,
+    this.runnerProgress = 0.0,
+    this.isActivelyRunning = false,
+    this.throwProgress = 0.0,
+    this.strikerAtBottomEnd = true,
   });
 
   final MatchPhase phase;
@@ -34,6 +38,10 @@ class StadiumPainter extends CustomPainter {
   final DeliveryPlan? activeDelivery;
   final BallEvent? lastEvent;
   final bool hasSwung;
+  final double runnerProgress;
+  final bool isActivelyRunning;
+  final double throwProgress;
+  final bool strikerAtBottomEnd;
 
   // Standard 9 outfielder positions (normalized polar: angleDeg, radiusFrac)
   static const List<(double, double)> _fielderSeeds = [
@@ -543,7 +551,60 @@ class StadiumPainter extends CustomPainter {
   }
 
   void _drawBatter(Canvas canvas, Rect pitchRect) {
-    final batterPos = Offset(pitchRect.center.dx + 4, pitchRect.bottom - 22);
+    final bottomY = pitchRect.bottom - 20;
+    final topY = pitchRect.top + 20;
+    final double t = isActivelyRunning ? runnerProgress.clamp(0.0, 1.0) : 0.0;
+
+    final double strikerY = strikerAtBottomEnd
+        ? bottomY + (topY - bottomY) * t
+        : topY + (bottomY - topY) * t;
+    final double nonStrikerY = strikerAtBottomEnd
+        ? topY + (bottomY - topY) * t
+        : bottomY + (topY - bottomY) * t;
+
+    final batterPos = Offset(pitchRect.center.dx + 6, strikerY);
+    final nonStrikerPos = Offset(pitchRect.center.dx - 7, nonStrikerY);
+
+    // Draw running path glow when running between wickets
+    if (phase == MatchPhase.running) {
+      canvas.drawLine(
+        Offset(pitchRect.center.dx + 6, bottomY),
+        Offset(pitchRect.center.dx + 6, topY),
+        Paint()
+          ..color = const Color(0xFF34D399).withValues(alpha: 0.38)
+          ..strokeWidth = 2.0
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.drawLine(
+        Offset(pitchRect.center.dx - 7, bottomY),
+        Offset(pitchRect.center.dx - 7, topY),
+        Paint()
+          ..color = const Color(0xFFF59E0B).withValues(alpha: 0.28)
+          ..strokeWidth = 2.0
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    // Draw non-striker runner
+    if (phase == MatchPhase.running || phase == MatchPhase.ballInPlay) {
+      canvas.drawOval(
+        Rect.fromCenter(center: nonStrikerPos.translate(0, 6), width: 12, height: 5),
+        Paint()..color = Colors.black.withValues(alpha: 0.28),
+      );
+      canvas.drawCircle(
+        nonStrikerPos,
+        6.5,
+        Paint()..color = battingTeamColor.withValues(alpha: 0.9),
+      );
+      canvas.drawCircle(
+        nonStrikerPos,
+        6.5,
+        Paint()
+          ..color = Colors.white70
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+    }
 
     // Shadow
     canvas.drawOval(
@@ -610,17 +671,34 @@ class StadiumPainter extends CustomPainter {
   ) {
     final event = lastEvent;
     if (event == null || event.shotAngleDeg == null) return null;
-    if (phase != MatchPhase.ballInPlay && phase != MatchPhase.ballResult) {
+    if (phase != MatchPhase.ballInPlay &&
+        phase != MatchPhase.running &&
+        phase != MatchPhase.ballResult) {
       return null;
     }
 
     final origin = Offset(pitchRect.center.dx, pitchRect.bottom - 20);
     final rad = (-90 + event.shotAngleDeg!) * pi / 180;
+    final maxDistX = rx * 0.98 * event.shotDistanceNorm;
+    final maxDistY = ry * 0.98 * event.shotDistanceNorm;
+    final outfieldSpot = Offset(
+      origin.dx + cos(rad) * maxDistX,
+      origin.dy + sin(rad) * maxDistY,
+    );
+
+    if (phase == MatchPhase.running) {
+      // Fielder gathers and throws ball back to the bottom stumps!
+      final throwT = throwProgress.clamp(0.0, 1.0);
+      if (throwT < 0.45) {
+        return outfieldSpot;
+      }
+      final flyT = ((throwT - 0.45) / 0.55).clamp(0.0, 1.0);
+      return Offset.lerp(outfieldSpot, origin, flyT)!;
+    }
+
     final t = phase == MatchPhase.ballInPlay
         ? Curves.easeOutCubic.transform(phaseProgress.clamp(0.0, 1.0))
         : 1.0;
-    final maxDistX = rx * 0.98 * event.shotDistanceNorm;
-    final maxDistY = ry * 0.98 * event.shotDistanceNorm;
 
     return Offset(
       origin.dx + cos(rad) * maxDistX * t,
@@ -696,29 +774,38 @@ class StadiumPainter extends CustomPainter {
       return;
     }
 
-    // 2. Ball hit into outfield
-    if ((phase == MatchPhase.ballInPlay || phase == MatchPhase.ballResult) &&
+    // 2. Ball hit into outfield / returning throw during running
+    if ((phase == MatchPhase.ballInPlay ||
+            phase == MatchPhase.running ||
+            phase == MatchPhase.ballResult) &&
         lastEvent?.shotAngleDeg != null) {
       final event = lastEvent!;
       final origin = Offset(pitchRect.center.dx, pitchRect.bottom - 20);
       final ballPos = _computeBallInPlayPosition(center, rx, ry, pitchRect);
       if (ballPos == null) return;
 
-      final t = phase == MatchPhase.ballInPlay ? phaseProgress : 1.0;
-      final arcHeight =
-          sin(t * pi) * (event.shotLoftHeight * 52.0);
+      final double arcHeight;
+      if (phase == MatchPhase.running) {
+        final flyT = ((throwProgress - 0.45) / 0.55).clamp(0.0, 1.0);
+        arcHeight = throwProgress >= 0.45 ? sin(flyT * pi) * 18.0 : 0.0;
+      } else {
+        final t = phase == MatchPhase.ballInPlay ? phaseProgress : 1.0;
+        arcHeight = sin(t * pi) * (event.shotLoftHeight * 52.0);
+      }
 
-      // Glowing shot trail
-      final trailColor = event.isBoundarySix
-          ? const Color(0xFFF59E0B)
-          : (event.isBoundaryFour
-              ? const Color(0xFF34D399)
-              : Colors.white.withValues(alpha: 0.75));
+      // Glowing shot / throw trail
+      final trailColor = phase == MatchPhase.running
+          ? const Color(0xFFEF4444)
+          : (event.isBoundarySix
+              ? const Color(0xFFF59E0B)
+              : (event.isBoundaryFour
+                  ? const Color(0xFF34D399)
+                  : Colors.white.withValues(alpha: 0.75)));
       canvas.drawLine(
         origin,
         ballPos.translate(0, -arcHeight),
         Paint()
-          ..color = trailColor.withValues(alpha: 0.65)
+          ..color = trailColor.withValues(alpha: phase == MatchPhase.running ? 0.5 : 0.65)
           ..strokeWidth = event.isBoundarySix ? 3.4 : 2.2
           ..strokeCap = StrokeCap.round,
       );

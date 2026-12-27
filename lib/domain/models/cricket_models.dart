@@ -293,6 +293,57 @@ enum ExtraType {
   noBall,
 }
 
+enum DrsReviewType {
+  lbw('BALL TRACKING'),
+  caught('ULTRAEDGE'),
+  runOut('RUN OUT REPLAY'),
+  stumped('STUMPING REPLAY');
+
+  const DrsReviewType(this.techLabel);
+  final String techLabel;
+}
+
+enum DrsOutcome {
+  notOutOverturned('NOT OUT!'),
+  outConfirmed('OUT!'),
+  umpiresCallOut('UMPIRE\'S CALL — OUT'),
+  umpiresCallNotOut('UMPIRE\'S CALL — NOT OUT');
+
+  const DrsOutcome(this.label);
+  final String label;
+
+  bool get isOut =>
+      this == DrsOutcome.outConfirmed || this == DrsOutcome.umpiresCallOut;
+
+  bool get losesReview => this == DrsOutcome.outConfirmed;
+}
+
+@immutable
+class DrsReviewResult {
+  const DrsReviewResult({
+    required this.type,
+    required this.originalOut,
+    required this.outcome,
+    required this.headline,
+    required this.checks,
+    required this.detail,
+    this.isBallHittingStumps = false,
+    this.hasEdgeSpike = false,
+    this.batMarginNorm = 0.0,
+  });
+
+  final DrsReviewType type;
+  final bool originalOut;
+  final DrsOutcome outcome;
+  final String headline;
+  final List<String> checks; // 3 progressive TV replay checks
+  final String detail;
+  final bool isBallHittingStumps;
+  final bool hasEdgeSpike;
+  /// Negative = short of crease (OUT), Positive = safely inside crease (NOT OUT).
+  final double batMarginNorm;
+}
+
 enum PlayerRole { batter, allRounder, bowler, keeper }
 
 @immutable
@@ -411,6 +462,36 @@ class BallEvent {
   bool get isLegalDelivery => extraType == ExtraType.none;
   bool get isBoundaryFour => runsOffBat == 4;
   bool get isBoundarySix => runsOffBat == 6;
+
+  BallEvent copyWith({
+    int? runsOffBat,
+    int? extraRuns,
+    ExtraType? extraType,
+    bool? isWicket,
+    DismissalType? dismissalType,
+    bool clearDismissal = false,
+    String? commentary,
+    String? ballLabel,
+  }) {
+    return BallEvent(
+      delivery: delivery,
+      runsOffBat: runsOffBat ?? this.runsOffBat,
+      extraRuns: extraRuns ?? this.extraRuns,
+      extraType: extraType ?? this.extraType,
+      isWicket: isWicket ?? this.isWicket,
+      dismissalType: clearDismissal ? null : (dismissalType ?? this.dismissalType),
+      timingGrade: timingGrade,
+      commentary: commentary ?? this.commentary,
+      ballLabel: ballLabel ?? this.ballLabel,
+      batterId: batterId,
+      bowlerId: bowlerId,
+      isFreeHitBall: isFreeHitBall,
+      shotAngleDeg: shotAngleDeg,
+      shotDistanceNorm: shotDistanceNorm,
+      shotLoftHeight: shotLoftHeight,
+      shotType: shotType,
+    );
+  }
 }
 
 @immutable

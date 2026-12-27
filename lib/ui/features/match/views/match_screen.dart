@@ -7,8 +7,9 @@ import 'package:cricket_clash/ui/core/app_theme.dart';
 import '../view_models/match_view_model.dart';
 import 'scorecard_sheet.dart';
 import 'stadium_painter.dart';
+import 'third_umpire_overlay.dart';
 
-/// Main interactive match screen supporting both Batting & Bowling with 60fps stadium canvas.
+/// Main interactive match screen supporting Batting, Bowling, Running Between Wickets & 3rd Umpire DRS.
 class MatchScreen extends StatefulWidget {
   const MatchScreen({
     super.key,
@@ -68,6 +69,9 @@ class _MatchScreenState extends State<MatchScreen>
       (_vm.phase == MatchPhase.bowlingMeter ||
           _vm.phase == MatchPhase.delivering ||
           _vm.phase == MatchPhase.ballInPlay ||
+          _vm.phase == MatchPhase.running ||
+          _vm.phase == MatchPhase.drsPrompt ||
+          _vm.phase == MatchPhase.thirdUmpire ||
           _vm.phase == MatchPhase.ballResult);
 
   void _syncTickerState() {
@@ -148,13 +152,21 @@ class _MatchScreenState extends State<MatchScreen>
                       ),
                       // Live Timing / Bowling Precision Meter
                       _TimingPrecisionMeter(vm: _vm),
-                      // Player Controls Deck (Batting OR Bowling)
-                      if (innings.isPlayerBatting)
+                      // Player Controls Deck (Running / Batting / Bowling)
+                      if (_vm.phase == MatchPhase.running)
+                        _RunningControlDeck(vm: _vm)
+                      else if (innings.isPlayerBatting)
                         _BattingControlDeck(vm: _vm)
                       else
                         _BowlingControlDeck(vm: _vm),
                     ],
                   ),
+                  // DRS Prompt Overlay
+                  if (_vm.phase == MatchPhase.drsPrompt)
+                    DrsPromptOverlay(vm: _vm),
+                  // 3rd Umpire TV Replay Overlay
+                  if (_vm.phase == MatchPhase.thirdUmpire)
+                    ThirdUmpireReplayOverlay(vm: _vm),
                   // Celebration Banner Overlay (6!, 4!, WICKET!, etc.)
                   if (_vm.phase == MatchPhase.ballResult)
                     _BallResultBanner(vm: _vm),
@@ -424,6 +436,32 @@ class _OverAndCommentaryStrip extends StatelessWidget {
                   ),
                 ),
               ),
+              if (vm.mode != GameMode.netPractice) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppTheme.bgElevated,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: vm.playerReviewsLeft > 0
+                          ? AppTheme.gold.withValues(alpha: 0.7)
+                          : AppTheme.borderSubtle,
+                    ),
+                  ),
+                  child: Text(
+                    'DRS: ${vm.playerReviewsLeft}',
+                    style: TextStyle(
+                      color: vm.playerReviewsLeft > 0
+                          ? AppTheme.goldLight
+                          : AppTheme.textSecondary,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 9.5,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 3),
@@ -540,6 +578,10 @@ class _StadiumInteractiveCanvas extends StatelessWidget {
               activeDelivery: vm.activeDelivery,
               lastEvent: vm.lastEvent,
               hasSwung: vm.hasSwung,
+              runnerProgress: vm.runnerProgress,
+              isActivelyRunning: vm.isActivelyRunning,
+              throwProgress: vm.throwProgress,
+              strikerAtBottomEnd: vm.strikerAtBottomEnd,
             ),
           ),
         );
@@ -693,6 +735,118 @@ class _TimingPrecisionMeter extends StatelessWidget {
                 ),
               );
             },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RunningControlDeck extends StatelessWidget {
+  const _RunningControlDeck({required this.vm});
+  final MatchViewModel vm;
+
+  @override
+  Widget build(BuildContext context) {
+    final throwLeft = vm.throwTimeFractionRemaining;
+    final canRun = vm.canCallNextRun;
+    final canStay = !vm.isActivelyRunning;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+      decoration: const BoxDecoration(
+        color: AppTheme.bgSurface,
+        border: Border(top: BorderSide(color: AppTheme.gold, width: 1.5)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.directions_run, color: AppTheme.gold, size: 17),
+              const SizedBox(width: 6),
+              Text(
+                'RUNS TAKEN: ${vm.completedRuns}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  color: AppTheme.goldLight,
+                  letterSpacing: 0.6,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                throwLeft < 0.35 ? 'THROW INCOMING!' : 'FIELDER CHASING',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: throwLeft < 0.35 ? AppTheme.crimson : AppTheme.sky,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: LinearProgressIndicator(
+              value: throwLeft,
+              minHeight: 7,
+              backgroundColor: AppTheme.bgDeep,
+              valueColor: AlwaysStoppedAnimation<Color>(
+                throwLeft < 0.35 ? AppTheme.crimson : AppTheme.emeraldBright,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                flex: 4,
+                child: SizedBox(
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    key: const Key('stay_safe_btn'),
+                    onPressed: canStay ? vm.stopRunning : null,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.textPrimary,
+                      side: const BorderSide(color: AppTheme.sky, width: 1.5),
+                    ),
+                    icon: const Icon(Icons.shield_outlined, size: 18),
+                    label: Text(
+                      vm.completedRuns == 0 ? 'NO RUN' : 'STAY (${vm.completedRuns})',
+                      style: const TextStyle(fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 6,
+                child: SizedBox(
+                  height: 48,
+                  child: FilledButton.icon(
+                    key: const Key('run_btn'),
+                    onPressed: canRun ? vm.triggerRun : null,
+                    style: FilledButton.styleFrom(
+                      backgroundColor:
+                          vm.isActivelyRunning ? AppTheme.emerald : AppTheme.gold,
+                      foregroundColor: Colors.black,
+                    ),
+                    icon: const Icon(Icons.directions_run, size: 22),
+                    label: Text(
+                      vm.isActivelyRunning
+                          ? 'SPRINTING...'
+                          : 'RUN! (#${vm.completedRuns + 1})',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 15,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

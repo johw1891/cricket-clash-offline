@@ -13,13 +13,16 @@ enum MatchPhase {
   bowlingMeter, // Player is bowling: power/precision meter oscillates
   delivering, // Ball traveling down pitch toward batter (batting timing window!)
   ballInPlay, // Ball hit across the outfield / fielders chasing
+  running, // Interactive running between the wickets (RUN! / STAY)
+  drsPrompt, // Prompt to ask the 3rd Umpire (DRS) on a wicket or close LBW appeal
+  thirdUmpire, // Animated 3rd Umpire big-screen TV replay & verdict
   ballResult, // Brief celebration banner before next ball
   inningsBreak, // Between 1st and 2nd innings
   superOverIntro, // Tied match -> Super Over!
   matchOver, // Final result screen
 }
 
-/// ViewModel orchestrating a complete offline cricket match & 60fps ball animation.
+/// ViewModel orchestrating a complete offline cricket match, running between wickets & 3rd Umpire DRS.
 class MatchViewModel extends ChangeNotifier {
   MatchViewModel({
     required this.playerTeam,
@@ -90,6 +93,9 @@ class MatchViewModel extends ChangeNotifier {
   BallEvent? _lastEvent;
   BallEvent? get lastEvent => _lastEvent;
 
+  BallEvent? _pendingEvent;
+  BallEvent? get pendingEvent => _pendingEvent;
+
   /// Progress of current phase animation (0.0 -> 1.0).
   double _phaseProgress = 0.0;
   double get phaseProgress => _phaseProgress;
@@ -109,6 +115,68 @@ class MatchViewModel extends ChangeNotifier {
 
   /// Sweet spot occurs at 0.78 of the delivery travel animation.
   static const double sweetSpotProgress = 0.78;
+
+  // === Interactive Running Between the Wickets State ===
+  int _completedRuns = 0;
+  int get completedRuns => _completedRuns;
+
+  /// 0.0 (at crease) -> 1.0 (reached opposite crease).
+  double _runnerProgress = 0.0;
+  double get runnerProgress => _runnerProgress;
+
+  bool _isActivelyRunning = false;
+  bool get isActivelyRunning => _isActivelyRunning;
+
+  /// 0.0 (ball just reached fielder) -> 1.0 (throw hits the stumps).
+  double _throwProgress = 0.0;
+  double get throwProgress => _throwProgress;
+
+  /// Window duration in seconds for fielder to gather and throw back.
+  double _runningThrowDuration = 2.6;
+  double get runningThrowDuration => _runningThrowDuration;
+
+  /// Tracks which side of the pitch the striker is currently on (flips on each run).
+  bool _strikerAtBottomEnd = true;
+  bool get strikerAtBottomEnd => _strikerAtBottomEnd;
+
+  /// Negative = caught short of crease (RUN OUT), positive = safely inside.
+  double? _lastRunOutMarginNorm;
+  double? get lastRunOutMarginNorm => _lastRunOutMarginNorm;
+
+  /// Controls whether player can still call for another run.
+  bool get canCallNextRun =>
+      _phase == MatchPhase.running &&
+      !_isActivelyRunning &&
+      _completedRuns < 4 &&
+      _throwProgress < 0.92;
+
+  /// Distance remaining for the fielder throw (1.0 -> 0.0).
+  double get throwTimeFractionRemaining =>
+      (1.0 - _throwProgress).clamp(0.0, 1.0);
+
+  // === 3rd Umpire / DRS Review System State ===
+  int _battingReviewsLeft = 2;
+  int _bowlingReviewsLeft = 2;
+
+  int get playerReviewsLeft =>
+      isPlayerBatting ? _battingReviewsLeft : _bowlingReviewsLeft;
+
+  double _drsPromptTimeLeft = 6.0;
+  double get drsPromptTimeLeft => _drsPromptTimeLeft;
+  static const double drsPromptMaxSeconds = 6.0;
+
+  bool _drsPromptIsBowlingAppeal = false;
+  bool get drsPromptIsBowlingAppeal => _drsPromptIsBowlingAppeal;
+
+  DrsReviewResult? _activeDrsResult;
+  DrsReviewResult? get activeDrsResult => _activeDrsResult;
+
+  /// 0..3 progressive reveal step inside the 3rd Umpire TV Replay modal.
+  int _drsRevealStep = 0;
+  int get drsRevealStep => _drsRevealStep;
+
+  double _drsElapsed = 0.0;
+  double get drsElapsed => _drsElapsed;
 
   /// Current practice streak (consecutive scoring/non-out hits in Net Practice).
   int _practiceStreak = 0;
@@ -141,6 +209,8 @@ class MatchViewModel extends ChangeNotifier {
   bool get isPlayerBatting => _currentInnings.isPlayerBatting;
 
   void _initMatch({required bool playerBatsFirst}) {
+    _battingReviewsLeft = 2;
+    _bowlingReviewsLeft = 2;
     if (mode == GameMode.netPractice) {
       _inningsNumber = 1;
       _currentInnings = _engine.createInnings(
@@ -156,18 +226,20 @@ class MatchViewModel extends ChangeNotifier {
     } else if (mode == GameMode.chaseChallenge) {
       final target = _engine.generateChaseTarget(difficulty: difficulty);
       _inningsNumber = 2;
-      _firstInningsSummary = _engine.createInnings(
-        battingTeam: opponentTeam,
-        bowlingTeam: playerTeam,
-        maxOvers: 2,
-        maxWickets: 5,
-        isPlayerBatting: false,
-      ).copyWith(
-        runs: target - 1,
-        wickets: 2,
-        legalBalls: 12,
-        isComplete: true,
-      );
+      _firstInningsSummary = _engine
+          .createInnings(
+            battingTeam: opponentTeam,
+            bowlingTeam: playerTeam,
+            maxOvers: 2,
+            maxWickets: 5,
+            isPlayerBatting: false,
+          )
+          .copyWith(
+            runs: target - 1,
+            wickets: 2,
+            legalBalls: 12,
+            isComplete: true,
+          );
       _currentInnings = _engine.createInnings(
         battingTeam: playerTeam,
         bowlingTeam: opponentTeam,
@@ -258,6 +330,8 @@ class MatchViewModel extends ChangeNotifier {
         startBattingDelivery();
       } else if (_phase == MatchPhase.delivering) {
         triggerBattingSwing();
+      } else if (_phase == MatchPhase.running) {
+        triggerRun();
       }
     } else {
       if (_phase == MatchPhase.ready) {
@@ -278,6 +352,7 @@ class MatchViewModel extends ChangeNotifier {
     );
     _hasSwung = false;
     _recordedTimingOffset = null;
+    _lastRunOutMarginNorm = null;
     _phase = MatchPhase.delivering;
     _phaseProgress = 0.0;
     _commentary =
@@ -291,11 +366,115 @@ class MatchViewModel extends ChangeNotifier {
       return;
     }
     _hasSwung = true;
-    // Timing offset normalized around sweetSpotProgress (0.78).
-    // Span ±0.35 -> [-1.0, +1.0].
     final rawDiff = _phaseProgress - sweetSpotProgress;
     _recordedTimingOffset = (rawDiff / 0.32).clamp(-1.2, 1.2);
     _completeDeliveryAndResolve(timingOffset: _recordedTimingOffset);
+  }
+
+  /// Calls for another run between the wickets!
+  void triggerRun() {
+    if (_phase != MatchPhase.running || _isActivelyRunning || _completedRuns >= 4) {
+      return;
+    }
+    _isActivelyRunning = true;
+    _runnerProgress = 0.0;
+    _commentary = _completedRuns == 0
+        ? 'RUNNING! Sprint for the single!'
+        : 'PUSHING FOR ${_completedRuns + 1}! Hurry before the throw!';
+    notifyListeners();
+  }
+
+  /// Stops running safely at the crease and banks the completed runs.
+  void stopRunning() {
+    if (_phase != MatchPhase.running || _isActivelyRunning) return;
+    _finishRunningPlay(isRunOut: false);
+  }
+
+  /// Requests the 3rd Umpire (DRS) review when prompted.
+  void requestThirdUmpire() {
+    if (_phase != MatchPhase.drsPrompt || _pendingEvent == null) return;
+    final event = _pendingEvent!;
+    final originalOut = !_drsPromptIsBowlingAppeal;
+    _activeDrsResult = _engine.evaluateDrsReview(
+      event: event,
+      originalOut: originalOut,
+      runOutMarginNorm: _lastRunOutMarginNorm,
+    );
+    _drsRevealStep = 0;
+    _drsElapsed = 0.0;
+    _phase = MatchPhase.thirdUmpire;
+    _commentary =
+        '3RD UMPIRE: Going upstairs for ${_activeDrsResult!.type.techLabel}...';
+    HapticFeedback.mediumImpact();
+    notifyListeners();
+  }
+
+  /// Declines the 3rd Umpire review and accepts the on-field umpire's decision.
+  void declineThirdUmpire() {
+    if (_phase != MatchPhase.drsPrompt || _pendingEvent == null) return;
+    _commitPendingEvent(_pendingEvent!);
+  }
+
+  /// Advances past the 3rd Umpire replay screen once the verdict is revealed.
+  void dismissThirdUmpire() {
+    if (_phase != MatchPhase.thirdUmpire ||
+        _pendingEvent == null ||
+        _activeDrsResult == null) {
+      return;
+    }
+    final result = _activeDrsResult!;
+    final originalEvent = _pendingEvent!;
+
+    // Consume a review ONLY if it wasn't overturned or umpire's call.
+    if (result.outcome == DrsOutcome.outConfirmed) {
+      if (isPlayerBatting) {
+        _battingReviewsLeft = (_battingReviewsLeft - 1).clamp(0, 2);
+      } else {
+        _bowlingReviewsLeft = (_bowlingReviewsLeft - 1).clamp(0, 2);
+      }
+    }
+
+    BallEvent finalEvent = originalEvent;
+    if (result.originalOut) {
+      // Batting team reviewed a WICKET decision
+      if (result.outcome == DrsOutcome.notOutOverturned) {
+        // Wicket OVERTURNED! Batter survives!
+        final safeRuns = originalEvent.dismissalType == DismissalType.runOut
+            ? _completedRuns
+            : 0;
+        finalEvent = originalEvent.copyWith(
+          isWicket: false,
+          clearDismissal: true,
+          runsOffBat: safeRuns,
+          ballLabel: originalEvent.extraType == ExtraType.noBall
+              ? (safeRuns > 0 ? 'NB+$safeRuns' : 'NB')
+              : (safeRuns == 0 ? '•' : '$safeRuns'),
+          commentary: '3RD UMPIRE: ${result.headline} Batter survives!',
+        );
+      } else {
+        finalEvent = originalEvent.copyWith(
+          commentary: '3RD UMPIRE: ${result.headline} ${originalEvent.commentary}',
+        );
+      }
+    } else {
+      // Bowling team reviewed a NOT OUT LBW appeal
+      if (result.outcome == DrsOutcome.notOutOverturned) {
+        finalEvent = originalEvent.copyWith(
+          isWicket: true,
+          dismissalType: DismissalType.lbw,
+          runsOffBat: 0,
+          ballLabel: 'W',
+          commentary: '3RD UMPIRE: OUT! THREE REDS! Brilliant review!',
+        );
+      } else {
+        finalEvent = originalEvent.copyWith(
+          commentary: '3RD UMPIRE: ${result.headline} Decision stays NOT OUT.',
+        );
+      }
+    }
+
+    _activeDrsResult = null;
+    _commitPendingEvent(finalEvent);
   }
 
   /// Starts the oscillating precision meter when the player is bowling.
@@ -352,7 +531,6 @@ class MatchViewModel extends ChangeNotifier {
         final speedFactor = delivery == null
             ? 1.0
             : (delivery.speedKmh / 128.0).clamp(0.68, 1.25);
-        // Total delivery duration ~0.95s - 1.45s so timing feels responsive and readable!
         final duration = (1.28 / speedFactor).clamp(0.92, 1.55);
         _phaseProgress += dt / duration;
 
@@ -364,7 +542,6 @@ class MatchViewModel extends ChangeNotifier {
             return;
           }
         } else {
-          // AI batter meets the ball right around sweetSpotProgress.
           if (_phaseProgress >= sweetSpotProgress) {
             _completeDeliveryAndResolve(timingOffset: null);
             return;
@@ -372,12 +549,86 @@ class MatchViewModel extends ChangeNotifier {
         }
         notifyListeners();
       case MatchPhase.ballInPlay:
-        const inPlayDuration = 1.25;
+        final isRunningShot = _shouldEnterRunningPhase(_pendingEvent);
+        final inPlayDuration = isRunningShot ? 0.65 : 1.15;
         _phaseProgress += dt / inPlayDuration;
         if (_phaseProgress >= 1.0) {
           _phaseProgress = 1.0;
-          _enterBallResultPhase();
+          if (isRunningShot) {
+            _enterRunningPhase();
+          } else {
+            _handlePostBallFlight();
+          }
           return;
+        }
+        notifyListeners();
+      case MatchPhase.running:
+        _throwProgress += dt / _runningThrowDuration;
+
+        if (_isActivelyRunning) {
+          // Each run takes ~0.78s across the pitch
+          _runnerProgress += dt / 0.78;
+          if (_runnerProgress >= 1.0) {
+            _runnerProgress = 0.0;
+            _isActivelyRunning = false;
+            _completedRuns++;
+            _strikerAtBottomEnd = !_strikerAtBottomEnd;
+            _commentary =
+                '$_completedRuns ${_completedRuns == 1 ? 'run' : 'runs'} completed! Tap RUN! for another or STAY.';
+            HapticFeedback.lightImpact();
+
+            // Stop automatically at 4 run-out-free runs or if target achieved
+            final target = _currentInnings.target;
+            final extra = _pendingEvent?.extraRuns ?? 0;
+            if (_completedRuns >= 4 ||
+                (target != null &&
+                    (_currentInnings.runs + _completedRuns + extra) >= target)) {
+              _finishRunningPlay(isRunOut: false);
+              return;
+            }
+          }
+        }
+
+        // Fielder's throw hits the stumps!
+        if (_throwProgress >= 1.0) {
+          _throwProgress = 1.0;
+          if (_isActivelyRunning) {
+            // Close call check: if runner was >= 0.86 across, very tight call!
+            final margin = _runnerProgress - 0.90;
+            _lastRunOutMarginNorm = margin;
+            final isRunOut = margin < 0.0;
+            if (!isRunOut) {
+              _completedRuns++;
+              _strikerAtBottomEnd = !_strikerAtBottomEnd;
+            }
+            _finishRunningPlay(
+              isRunOut: isRunOut,
+              isCloseCall: margin.abs() < 0.16,
+            );
+          } else {
+            _finishRunningPlay(isRunOut: false);
+          }
+          return;
+        }
+        notifyListeners();
+      case MatchPhase.drsPrompt:
+        _drsPromptTimeLeft -= dt;
+        if (_drsPromptTimeLeft <= 0) {
+          _drsPromptTimeLeft = 0;
+          declineThirdUmpire();
+          return;
+        }
+        notifyListeners();
+      case MatchPhase.thirdUmpire:
+        _drsElapsed += dt;
+        final newStep = (_drsElapsed / 0.85).floor().clamp(0, 3);
+        if (newStep != _drsRevealStep) {
+          _drsRevealStep = newStep;
+          if (_drsRevealStep == 3) {
+            HapticFeedback.heavyImpact();
+          } else {
+            HapticFeedback.selectionClick();
+          }
         }
         notifyListeners();
       case MatchPhase.ballResult:
@@ -394,6 +645,78 @@ class MatchViewModel extends ChangeNotifier {
       case MatchPhase.matchOver:
         break;
     }
+  }
+
+  bool _shouldEnterRunningPhase(BallEvent? event) {
+    if (event == null || !isPlayerBatting) return false;
+    if (event.isWicket || event.extraType == ExtraType.wide) return false;
+    if (event.isBoundaryFour || event.isBoundarySix) return false;
+    if (event.shotAngleDeg == null || event.shotDistanceNorm < 0.25) {
+      return false;
+    }
+    return true;
+  }
+
+  void _enterRunningPhase() {
+    final event = _pendingEvent!;
+    _completedRuns = 0;
+    _runnerProgress = 0.0;
+    _isActivelyRunning = false;
+    _throwProgress = 0.0;
+    _strikerAtBottomEnd = true;
+    _lastRunOutMarginNorm = null;
+
+    // Deeper hits give more time to run 2s and 3s!
+    _runningThrowDuration =
+        (1.65 + event.shotDistanceNorm * 2.25).clamp(1.75, 3.65);
+
+    _phase = MatchPhase.running;
+    _commentary = 'BALL IN THE GAP! Tap RUN! to sprint or STAY safe!';
+    notifyListeners();
+  }
+
+  void _finishRunningPlay({
+    required bool isRunOut,
+    bool isCloseCall = false,
+  }) {
+    final base = _pendingEvent!;
+    final finalRuns = _completedRuns;
+    final BallEvent updated;
+
+    if (isRunOut) {
+      updated = base.copyWith(
+        runsOffBat: finalRuns,
+        isWicket: true,
+        dismissalType: DismissalType.runOut,
+        ballLabel: finalRuns > 0 ? 'W+$finalRuns' : 'W',
+        commentary:
+            'RUN OUT! Caught short of the crease going for run #${finalRuns + 1}!',
+      );
+    } else {
+      updated = base.copyWith(
+        runsOffBat: finalRuns,
+        isWicket: false,
+        clearDismissal: true,
+        ballLabel: base.extraType == ExtraType.noBall
+            ? (finalRuns > 0 ? 'NB+$finalRuns' : 'NB')
+            : (finalRuns == 0 ? '•' : '$finalRuns'),
+        commentary: finalRuns == 0
+            ? 'Safe inside the crease — dot ball.'
+            : 'Quick running! Completed $finalRuns ${finalRuns == 1 ? 'run' : 'runs'} safely!',
+      );
+    }
+
+    _pendingEvent = updated;
+    _lastEvent = updated;
+
+    // Offer 3rd Umpire replay on Run Outs or close calls!
+    if ((isRunOut && _battingReviewsLeft > 0) ||
+        (isCloseCall && isRunOut)) {
+      _enterDrsPrompt(isBowlingAppeal: false);
+      return;
+    }
+
+    _commitPendingEvent(updated);
   }
 
   void _completeDeliveryAndResolve({required double? timingOffset}) {
@@ -420,10 +743,61 @@ class MatchViewModel extends ChangeNotifier {
       );
     }
 
+    _pendingEvent = event;
     _lastEvent = event;
     _commentary = event.commentary;
 
-    // Update Net Practice streak.
+    // If ball was hit into outfield, animate ball flight first!
+    if (event.shotAngleDeg != null && event.shotDistanceNorm > 0.05) {
+      _phase = MatchPhase.ballInPlay;
+      _phaseProgress = 0.0;
+      notifyListeners();
+      return;
+    }
+
+    _handlePostBallFlight();
+  }
+
+  void _handlePostBallFlight() {
+    final event = _pendingEvent;
+    if (event == null) return;
+
+    // 1. Player is BATTING and given OUT on a reviewable decision (LBW / Caught / Stumped)
+    if (isPlayerBatting &&
+        _engine.isReviewableWicket(event) &&
+        _battingReviewsLeft > 0 &&
+        mode != GameMode.netPractice) {
+      _enterDrsPrompt(isBowlingAppeal: false);
+      return;
+    }
+
+    // 2. Player is BOWLING and a close LBW appeal was given NOT OUT
+    if (!isPlayerBatting &&
+        _engine.isCloseLbwAppeal(event) &&
+        _bowlingReviewsLeft > 0) {
+      _enterDrsPrompt(isBowlingAppeal: true);
+      return;
+    }
+
+    _commitPendingEvent(event);
+  }
+
+  void _enterDrsPrompt({required bool isBowlingAppeal}) {
+    _drsPromptIsBowlingAppeal = isBowlingAppeal;
+    _drsPromptTimeLeft = drsPromptMaxSeconds;
+    _phase = MatchPhase.drsPrompt;
+    _commentary = isBowlingAppeal
+        ? 'CLOSE APPEAL! Ask the 3rd Umpire (DRS)?'
+        : 'OUT! Review the decision with the 3rd Umpire (DRS)?';
+    HapticFeedback.mediumImpact();
+    notifyListeners();
+  }
+
+  void _commitPendingEvent(BallEvent event) {
+    _pendingEvent = null;
+    _lastEvent = event;
+    _commentary = event.commentary;
+
     if (mode == GameMode.netPractice) {
       if (event.isWicket) {
         _practiceStreak = 0;
@@ -433,7 +807,6 @@ class MatchViewModel extends ChangeNotifier {
       }
     }
 
-    // Apply cricket rules to innings state.
     final prevBowlerId = _currentInnings.currentBowler.player.id;
     _currentInnings = _engine.applyBallEvent(_currentInnings, event);
     if (_currentInnings.currentBowler.player.id != prevBowlerId) {
@@ -442,7 +815,6 @@ class MatchViewModel extends ChangeNotifier {
 
     _triggerHapticsForEvent(event);
 
-    // Build celebration banner text.
     if (event.isWicket) {
       _bannerTitle = switch (event.dismissalType) {
         DismissalType.bowled => 'BOWLED!',
@@ -469,23 +841,12 @@ class MatchViewModel extends ChangeNotifier {
     } else if (event.runsOffBat > 0) {
       _bannerTitle =
           '${event.runsOffBat} ${event.runsOffBat == 1 ? 'RUN' : 'RUNS'}';
-      _bannerSubtitle = event.timingGrade.label;
+      _bannerSubtitle = 'SAFE & COMPLETED';
     } else {
       _bannerTitle = 'DOT BALL';
       _bannerSubtitle = event.timingGrade.label;
     }
 
-    // If the ball was hit into the outfield, animate the ball flight first!
-    if (event.shotAngleDeg != null && event.shotDistanceNorm > 0.05) {
-      _phase = MatchPhase.ballInPlay;
-      _phaseProgress = 0.0;
-    } else {
-      _enterBallResultPhase();
-    }
-    notifyListeners();
-  }
-
-  void _enterBallResultPhase() {
     _phase = MatchPhase.ballResult;
     _phaseProgress = 0.0;
     notifyListeners();
@@ -525,7 +886,6 @@ class MatchViewModel extends ChangeNotifier {
       final firstRuns = _firstInningsSummary?.runs ?? 0;
       final secondRuns = _currentInnings.runs;
 
-      // Trigger thrilling Super Over if tied and not already in Super Over!
       if (firstRuns == secondRuns && !_isSuperOver) {
         _isSuperOver = true;
         _phase = MatchPhase.superOverIntro;
@@ -543,6 +903,8 @@ class MatchViewModel extends ChangeNotifier {
     if (_phase != MatchPhase.inningsBreak) return;
     final first = _firstInningsSummary!;
     _inningsNumber = 2;
+    _battingReviewsLeft = 2;
+    _bowlingReviewsLeft = 2;
     _currentInnings = _engine.createInnings(
       battingTeam: first.bowlingTeam,
       bowlingTeam: first.battingTeam,
@@ -552,6 +914,7 @@ class MatchViewModel extends ChangeNotifier {
       target: first.runs + 1,
     );
     _lastEvent = null;
+    _pendingEvent = null;
     _activeDelivery = null;
     _syncDefaultDeliveryForCurrentBowler();
     _phase = MatchPhase.ready;
@@ -565,6 +928,8 @@ class MatchViewModel extends ChangeNotifier {
   void startSuperOver() {
     if (_phase != MatchPhase.superOverIntro) return;
     _inningsNumber = 1;
+    _battingReviewsLeft = 1;
+    _bowlingReviewsLeft = 1;
     _firstInningsSummary = null;
     _secondInningsSummary = null;
     _currentInnings = _engine.createInnings(
@@ -575,6 +940,7 @@ class MatchViewModel extends ChangeNotifier {
       isPlayerBatting: true,
     );
     _lastEvent = null;
+    _pendingEvent = null;
     _activeDelivery = null;
     _syncDefaultDeliveryForCurrentBowler();
     _phase = MatchPhase.ready;

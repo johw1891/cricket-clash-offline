@@ -76,8 +76,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Verify scoreboard and FACE BALL button
+    // Verify scoreboard, DRS badge, and FACE BALL button
     expect(find.byKey(const Key('score_display')), findsOneWidget);
+    expect(find.text('DRS: 2'), findsOneWidget);
     expect(find.text('FACE BALL'), findsOneWidget);
 
     // Select LOFT shot and tap FACE BALL
@@ -86,14 +87,23 @@ void main() {
     await tester.tap(find.byKey(const Key('primary_action_btn')));
     await tester.pump();
 
-    // Advance delivery ~800ms toward sweet spot and tap SWING!
+    // Advance delivery ~780ms toward sweet spot and tap SWING!
     await tester.pump(const Duration(milliseconds: 780));
     expect(find.text('SWING!'), findsOneWidget);
     await tester.tap(find.byKey(const Key('primary_action_btn')));
 
-    // Let ball-in-play and result banner complete
-    for (int i = 0; i < 60; i++) {
+    // Advance through ball-in-play, running (if triggered), DRS prompt (if triggered), and result banner
+    for (int i = 0; i < 120; i++) {
       await tester.pump(const Duration(milliseconds: 60));
+      if (find.byKey(const Key('stay_safe_btn')).evaluate().isNotEmpty) {
+        await tester.tap(find.byKey(const Key('stay_safe_btn')));
+        await tester.pump();
+      }
+      if (find.byKey(const Key('drs_decline_btn')).evaluate().isNotEmpty) {
+        await tester.tap(find.byKey(const Key('drs_decline_btn')));
+        await tester.pump();
+      }
+      if (find.text('FACE BALL').evaluate().isNotEmpty) break;
     }
 
     // Open Scorecard modal and close it

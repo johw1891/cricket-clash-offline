@@ -846,4 +846,167 @@ class CricketEngine {
       Difficulty.hard => 30 + _rng.nextInt(9), // 30-38 off 12 balls
     };
   }
+
+  /// Returns true when a wicket decision can be challenged with the 3rd Umpire.
+  bool isReviewableWicket(BallEvent event) {
+    if (!event.isWicket) return false;
+    return event.dismissalType != DismissalType.bowled;
+  }
+
+  /// Returns true when a dot/missed ball on stump line looks close enough for a bowling LBW appeal review.
+  bool isCloseLbwAppeal(BallEvent event) {
+    if (event.isWicket || event.extraType != ExtraType.none) return false;
+    return event.timingGrade == TimingGrade.miss &&
+        event.delivery.line.abs() <= 0.34 &&
+        event.delivery.length >= 0.42;
+  }
+
+  /// Runs a realistic 3rd Umpire (DRS) check producing 3 progressive broadcast checks and the final verdict.
+  DrsReviewResult evaluateDrsReview({
+    required BallEvent event,
+    required bool originalOut,
+    double? runOutMarginNorm,
+  }) {
+    // 1. RUN OUT REPLAY (Side-on Crease Camera)
+    if (event.dismissalType == DismissalType.runOut ||
+        runOutMarginNorm != null) {
+      final margin = runOutMarginNorm ?? (originalOut ? -0.18 : 0.14);
+      final isOut = margin < 0.0;
+      final cm = (margin.abs() * 110).round().clamp(1, 95);
+      return DrsReviewResult(
+        type: DrsReviewType.runOut,
+        originalOut: originalOut,
+        outcome: isOut ? DrsOutcome.outConfirmed : DrsOutcome.notOutOverturned,
+        headline: isOut ? 'OUT! RUN OUT' : 'SAFE! NOT OUT!',
+        checks: [
+          'STUMPS: Bails dislodged — checking side-on camera',
+          'BAT POSITION: ${isOut ? 'Bat on/behind the line' : 'Bat grounded inside crease'}',
+          'MARGIN: ${isOut ? '${cm}cm short of crease' : '${cm}cm safely inside'}',
+        ],
+        detail: isOut
+            ? '3rd Umpire: No part of the bat crossed the popping crease in time.'
+            : '3rd Umpire: Batter made their ground safely before the bails lit up!',
+        batMarginNorm: margin,
+      );
+    }
+
+    // 2. STUMPING REPLAY
+    if (event.dismissalType == DismissalType.stumped) {
+      final isSafe = _rng.nextDouble() < 0.32;
+      final margin = isSafe ? 0.08 : -0.14;
+      return DrsReviewResult(
+        type: DrsReviewType.stumped,
+        originalOut: originalOut,
+        outcome: isSafe ? DrsOutcome.notOutOverturned : DrsOutcome.outConfirmed,
+        headline: isSafe ? 'NOT OUT! STUMPING OVERTURNED' : 'OUT! STUMPED',
+        checks: [
+          'ULTRAEDGE: Flat line — no bat involved',
+          'BACK FOOT: ${isSafe ? 'Heel grounded on the line' : 'Foot dragged outside crease'}',
+          'BAILS: ${isSafe ? 'Safely back in time!' : 'Clearly out of ground'}',
+        ],
+        detail: isSafe
+            ? '3rd Umpire: Foot slid back inside the crease before the bails came off.'
+            : '3rd Umpire: Foot clearly in the air as the keeper broke the stumps.',
+        batMarginNorm: margin,
+      );
+    }
+
+    // 3. CAUGHT / ULTRAEDGE REVIEW
+    if (event.dismissalType == DismissalType.caught) {
+      final roll = _rng.nextDouble();
+      final bool isOut;
+      final bool hasSpike;
+      if (roll < 0.30) {
+        // Not out! No spike (or grassed catch)
+        isOut = false;
+        hasSpike = false;
+      } else {
+        isOut = true;
+        hasSpike = true;
+      }
+      return DrsReviewResult(
+        type: DrsReviewType.caught,
+        originalOut: originalOut,
+        outcome: isOut ? DrsOutcome.outConfirmed : DrsOutcome.notOutOverturned,
+        headline: isOut ? 'OUT! SPIKE CONFIRMED' : 'NOT OUT! OVERTURNED',
+        checks: [
+          'DELIVERY: Fair delivery — no overstep',
+          'ULTRAEDGE: ${hasSpike ? 'Clear spike as ball passes bat!' : 'Flat line — clear gap between bat & ball'}',
+          'CATCH CHECK: ${isOut ? 'Fingers cleanly underneath the ball' : 'No edge — batter survives!'}',
+        ],
+        detail: isOut
+            ? '3rd Umpire: UltraEdge confirms clear contact. On-field decision stands.'
+            : '3rd Umpire: Daylight between bat and ball — please reverse your decision!',
+        hasEdgeSpike: hasSpike,
+      );
+    }
+
+    // 4. LBW / BALL TRACKING REVIEW (handles both batting reviews & bowling appeal reviews)
+    final lineAbs = event.delivery.line.abs();
+    final isPitchingInLine = lineAbs <= 0.33;
+    final isImpactInLine = lineAbs <= 0.29;
+    final roll = _rng.nextDouble();
+
+    final bool hittingStumps;
+    final DrsOutcome outcome;
+    if (originalOut) {
+      if (!isPitchingInLine || !isImpactInLine || roll < 0.32) {
+        hittingStumps = false;
+        outcome = DrsOutcome.notOutOverturned;
+      } else if (roll < 0.48) {
+        hittingStumps = true;
+        outcome = DrsOutcome.umpiresCallOut;
+      } else {
+        hittingStumps = true;
+        outcome = DrsOutcome.outConfirmed;
+      }
+    } else {
+      // Bowling team reviewing a NOT OUT LBW appeal
+      if (isPitchingInLine && isImpactInLine && roll < 0.36) {
+        hittingStumps = true;
+        outcome = DrsOutcome.notOutOverturned; // Flipping to OUT for bowling team!
+      } else if (isPitchingInLine && roll < 0.56) {
+        hittingStumps = true;
+        outcome = DrsOutcome.umpiresCallNotOut;
+      } else {
+        hittingStumps = false;
+        outcome = DrsOutcome.outConfirmed; // Actually means original NOT OUT stands (bad review)
+      }
+    }
+
+    final bool finalIsOut = originalOut
+        ? (outcome != DrsOutcome.notOutOverturned)
+        : (outcome == DrsOutcome.notOutOverturned);
+
+    final String headline;
+    if (originalOut) {
+      headline = switch (outcome) {
+        DrsOutcome.notOutOverturned => 'NOT OUT! OVERTURNED',
+        DrsOutcome.umpiresCallOut => 'UMPIRE\'S CALL — OUT',
+        _ => 'OUT! THREE REDS',
+      };
+    } else {
+      headline = switch (outcome) {
+        DrsOutcome.notOutOverturned => 'OUT! THREE REDS!',
+        DrsOutcome.umpiresCallNotOut => 'UMPIRE\'S CALL — NOT OUT',
+        _ => 'NOT OUT — MISSING STUMPS',
+      };
+    }
+
+    return DrsReviewResult(
+      type: DrsReviewType.lbw,
+      originalOut: originalOut,
+      outcome: outcome,
+      headline: headline,
+      checks: [
+        'PITCHING: ${isPitchingInLine ? 'IN LINE (GREEN)' : 'OUTSIDE LEG (RED)'}',
+        'IMPACT: ${isImpactInLine ? 'IN LINE (GREEN)' : 'OUTSIDE (AMBER)'}',
+        'WICKETS: ${hittingStumps ? (outcome == DrsOutcome.umpiresCallOut || outcome == DrsOutcome.umpiresCallNotOut ? 'UMPIRE\'S CALL' : 'HITTING STUMPS (RED)') : 'MISSING STUMPS (GREEN)'}',
+      ],
+      detail: finalIsOut
+          ? '3rd Umpire: Ball Tracking shows ball hitting the stumps — OUT!'
+          : '3rd Umpire: Not hitting cleanly — batter stays NOT OUT!',
+      isBallHittingStumps: hittingStumps,
+    );
+  }
 }

@@ -175,6 +175,20 @@ class SettingsScreen extends StatelessWidget {
                           ),
                           SizedBox(height: 12),
                           _GuideRow(
+                            icon: Icons.directions_run,
+                            title: 'Running Between Wickets',
+                            body:
+                                'On non-boundary hits into the gap, tap RUN! to sprint between the creases for 1, 2, or 3 runs, or tap STAY to stay safely grounded before the fielder\'s throw arrives!',
+                          ),
+                          SizedBox(height: 12),
+                          _GuideRow(
+                            icon: Icons.live_tv,
+                            title: '3rd Umpire (DRS)',
+                            body:
+                                'You get 2 DRS reviews per innings! Challenge close LBW, Caught (UltraEdge), Stumped, or Run Out decisions with the TV replay big screen.',
+                          ),
+                          SizedBox(height: 12),
+                          _GuideRow(
                             icon: Icons.wifi_off,
                             title: '100% Offline',
                             body:
