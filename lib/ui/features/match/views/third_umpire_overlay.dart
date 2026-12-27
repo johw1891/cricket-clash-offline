@@ -66,13 +66,17 @@ class DrsPromptOverlay extends StatelessWidget {
                   children: [
                     const Icon(Icons.tv, color: AppTheme.gold, size: 15),
                     const SizedBox(width: 5),
-                    Text(
-                      '3RD UMPIRE • ${vm.playerReviewsLeft} DRS LEFT',
-                      style: const TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w900,
-                        color: AppTheme.gold,
-                        letterSpacing: 0.7,
+                    Flexible(
+                      child: Text(
+                        '3RD UMPIRE • ${vm.playerReviewsLeft} DRS LEFT',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          color: AppTheme.gold,
+                          letterSpacing: 0.6,
+                        ),
                       ),
                     ),
                   ],

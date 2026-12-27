@@ -76,10 +76,19 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Verify scoreboard, DRS badge, and FACE BALL button
+    // Verify scoreboard, 3D camera toggle, DRS badge, and FACE BALL button
     expect(find.byKey(const Key('score_display')), findsOneWidget);
+    expect(find.text('3D'), findsOneWidget);
     expect(find.text('DRS: 2'), findsOneWidget);
     expect(find.text('FACE BALL'), findsOneWidget);
+
+    // Toggle camera from 3D to TOP and back to 3D
+    await tester.tap(find.byKey(const Key('camera_toggle_btn')));
+    await tester.pump();
+    expect(find.text('TOP'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('camera_toggle_btn')));
+    await tester.pump();
+    expect(find.text('3D'), findsOneWidget);
 
     // Select LOFT shot and tap FACE BALL
     await tester.tap(find.text('LOFT'));
@@ -110,6 +119,11 @@ void main() {
     await tester.tap(find.byKey(const Key('scorecard_btn')));
     await tester.pumpAndSettle();
     expect(find.text('MATCH SCORECARD'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('WAGON WHEEL'),
+      120,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('WAGON WHEEL'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.close));

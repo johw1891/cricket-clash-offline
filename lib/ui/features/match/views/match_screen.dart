@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,6 +7,7 @@ import 'package:cricket_clash/data/repositories/career_repository.dart';
 import 'package:cricket_clash/domain/models/cricket_models.dart';
 import 'package:cricket_clash/ui/core/app_theme.dart';
 import '../view_models/match_view_model.dart';
+import 'broadcast_3d_painter.dart';
 import 'scorecard_sheet.dart';
 import 'stadium_painter.dart';
 import 'third_umpire_overlay.dart';
@@ -41,6 +44,7 @@ class _MatchScreenState extends State<MatchScreen>
   late MatchViewModel _vm;
   late Ticker _ticker;
   Duration _lastElapsed = Duration.zero;
+  bool _use3dCamera = true;
 
   @override
   void initState() {
@@ -144,11 +148,19 @@ class _MatchScreenState extends State<MatchScreen>
                         onOpenScorecard: _openScorecard,
                         onTogglePause: _vm.togglePause,
                       ),
-                      // Over pills + commentary strip
-                      _OverAndCommentaryStrip(vm: _vm),
-                      // Interactive 2.5D Stadium Canvas
+                      // Over pills + camera toggle + DRS + commentary strip
+                      _OverAndCommentaryStrip(
+                        vm: _vm,
+                        use3dCamera: _use3dCamera,
+                        onToggleCamera: () =>
+                            setState(() => _use3dCamera = !_use3dCamera),
+                      ),
+                      // Interactive 3D Broadcast / Top-Down Stadium Canvas
                       Expanded(
-                        child: _StadiumInteractiveCanvas(vm: _vm),
+                        child: _StadiumInteractiveCanvas(
+                          vm: _vm,
+                          use3dCamera: _use3dCamera,
+                        ),
                       ),
                       // Live Timing / Bowling Precision Meter
                       _TimingPrecisionMeter(vm: _vm),
@@ -391,9 +403,15 @@ class _BroadcastScoreboardBar extends StatelessWidget {
 }
 
 class _OverAndCommentaryStrip extends StatelessWidget {
-  const _OverAndCommentaryStrip({required this.vm});
+  const _OverAndCommentaryStrip({
+    required this.vm,
+    required this.use3dCamera,
+    required this.onToggleCamera,
+  });
 
   final MatchViewModel vm;
+  final bool use3dCamera;
+  final VoidCallback onToggleCamera;
 
   @override
   Widget build(BuildContext context) {
@@ -436,8 +454,52 @@ class _OverAndCommentaryStrip extends StatelessWidget {
                   ),
                 ),
               ),
+              const SizedBox(width: 6),
+              InkWell(
+                key: const Key('camera_toggle_btn'),
+                onTap: onToggleCamera,
+                borderRadius: BorderRadius.circular(6),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: use3dCamera
+                        ? AppTheme.emerald.withValues(alpha: 0.22)
+                        : AppTheme.bgElevated,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: use3dCamera
+                          ? AppTheme.emeraldBright
+                          : AppTheme.borderSubtle,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.videocam_outlined,
+                        size: 11,
+                        color: use3dCamera
+                            ? AppTheme.emeraldBright
+                            : AppTheme.textSecondary,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        use3dCamera ? '3D' : 'TOP',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w900,
+                          color: use3dCamera
+                              ? AppTheme.emeraldBright
+                              : AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               if (vm.mode != GameMode.netPractice) ...[
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -523,8 +585,12 @@ class _OverBallPill extends StatelessWidget {
 }
 
 class _StadiumInteractiveCanvas extends StatelessWidget {
-  const _StadiumInteractiveCanvas({required this.vm});
+  const _StadiumInteractiveCanvas({
+    required this.vm,
+    required this.use3dCamera,
+  });
   final MatchViewModel vm;
+  final bool use3dCamera;
 
   void _handleCanvasTapOrDrag(Offset localPos, Size size) {
     if (vm.isPlayerBatting) {
@@ -537,6 +603,19 @@ class _StadiumInteractiveCanvas extends StatelessWidget {
 
     // When bowling, allow tapping/dragging directly on the pitch to aim bounce spot!
     if (vm.phase != MatchPhase.ready) return;
+    if (use3dCamera) {
+      final horizonY = size.height * 0.34;
+      final nearY = size.height * 0.90;
+      final normLen =
+          ((localPos.dy - horizonY) / (nearY - horizonY)).clamp(0.18, 0.92);
+      final p = pow(normLen, 0.65).toDouble();
+      final halfPitchW = size.width * (0.06 + 0.20 * p);
+      final normLine =
+          ((localPos.dx - size.width * 0.5) / halfPitchW).clamp(-0.9, 0.9);
+      vm.setPitchTarget(line: normLine, length: normLen);
+      return;
+    }
+
     final centerX = size.width / 2;
     final centerY = size.height * 0.52;
     final halfPitchW = size.width * 0.14;
@@ -552,9 +631,65 @@ class _StadiumInteractiveCanvas extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final inn = vm.currentInnings;
+    // Subtle broadcast camera shake on big impact (SIX / FOUR / WICKET)
+    double shakeX = 0.0;
+    double shakeY = 0.0;
+    if (vm.phase == MatchPhase.ballInPlay && vm.phaseProgress < 0.22) {
+      final power = vm.lastEvent?.isBoundarySix == true
+          ? 6.0
+          : (vm.lastEvent?.isBoundaryFour == true || vm.lastEvent?.isWicket == true
+              ? 4.0
+              : 0.0);
+      if (power > 0) {
+        final decay = 1.0 - (vm.phaseProgress / 0.22);
+        shakeX = sin(vm.phaseProgress * 110) * power * decay;
+        shakeY = cos(vm.phaseProgress * 95) * power * 0.6 * decay;
+      }
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
+        final CustomPainter painter = use3dCamera
+            ? Broadcast3dPainter(
+                phase: vm.phase,
+                phaseProgress: vm.phaseProgress,
+                isPlayerBatting: vm.isPlayerBatting,
+                battingTeamColor: Color(inn.battingTeam.primaryColorHex),
+                bowlingTeamColor: Color(inn.bowlingTeam.primaryColorHex),
+                battingAccentColor: Color(inn.battingTeam.accentColorHex),
+                bowlingAccentColor: Color(inn.bowlingTeam.accentColorHex),
+                selectedDirection: vm.selectedDirection,
+                selectedShotType: vm.selectedShotType,
+                targetLine: vm.targetLine,
+                targetLength: vm.targetLength,
+                activeDelivery: vm.activeDelivery,
+                lastEvent: vm.lastEvent,
+                hasSwung: vm.hasSwung,
+                runnerProgress: vm.runnerProgress,
+                isActivelyRunning: vm.isActivelyRunning,
+                throwProgress: vm.throwProgress,
+                strikerAtBottomEnd: vm.strikerAtBottomEnd,
+              )
+            : StadiumPainter(
+                phase: vm.phase,
+                phaseProgress: vm.phaseProgress,
+                isPlayerBatting: vm.isPlayerBatting,
+                battingTeamColor: Color(inn.battingTeam.primaryColorHex),
+                bowlingTeamColor: Color(inn.bowlingTeam.primaryColorHex),
+                selectedDirection: vm.selectedDirection,
+                selectedShotType: vm.selectedShotType,
+                targetLine: vm.targetLine,
+                targetLength: vm.targetLength,
+                activeDelivery: vm.activeDelivery,
+                lastEvent: vm.lastEvent,
+                hasSwung: vm.hasSwung,
+                runnerProgress: vm.runnerProgress,
+                isActivelyRunning: vm.isActivelyRunning,
+                throwProgress: vm.throwProgress,
+                strikerAtBottomEnd: vm.strikerAtBottomEnd,
+              );
+
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapDown: (d) => _handleCanvasTapOrDrag(d.localPosition, size),
@@ -563,25 +698,13 @@ class _StadiumInteractiveCanvas extends StatelessWidget {
               _handleCanvasTapOrDrag(d.localPosition, size);
             }
           },
-          child: CustomPaint(
-            size: size,
-            painter: StadiumPainter(
-              phase: vm.phase,
-              phaseProgress: vm.phaseProgress,
-              isPlayerBatting: vm.isPlayerBatting,
-              battingTeamColor: Color(inn.battingTeam.primaryColorHex),
-              bowlingTeamColor: Color(inn.bowlingTeam.primaryColorHex),
-              selectedDirection: vm.selectedDirection,
-              selectedShotType: vm.selectedShotType,
-              targetLine: vm.targetLine,
-              targetLength: vm.targetLength,
-              activeDelivery: vm.activeDelivery,
-              lastEvent: vm.lastEvent,
-              hasSwung: vm.hasSwung,
-              runnerProgress: vm.runnerProgress,
-              isActivelyRunning: vm.isActivelyRunning,
-              throwProgress: vm.throwProgress,
-              strikerAtBottomEnd: vm.strikerAtBottomEnd,
+          child: ClipRect(
+            child: Transform.translate(
+              offset: Offset(shakeX, shakeY),
+              child: CustomPaint(
+                size: size,
+                painter: painter,
+              ),
             ),
           ),
         );
